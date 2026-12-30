@@ -2,11 +2,9 @@ import { useCallback, useEffect, useState } from 'react'
 import {
   CheckSquare,
   Download,
-  Film,
   Filter,
   Loader2,
   RefreshCw,
-  Save,
   Scissors,
   Search,
   Star,
@@ -38,9 +36,10 @@ export function ClipsLibraryPage({ onMutateClips }: ClipsLibraryPageProps) {
   const [sortBy, setSortBy] = useState('newest')
 
   // Пакетный выбор
+  const [selectMode, setSelectMode] = useState(false)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
-  const [zipLoading, setZipLoading] = useState(false)
-  const [mergeLoading, setMergeLoading] = useState<'download' | 'save' | null>(null)
+  const [exportFormat, setExportFormat] = useState<'zip_16_9' | 'zip_9_16' | 'mp4_single' | 'mp4_save'>('zip_16_9')
+  const [exportLoading, setExportLoading] = useState(false)
   const [activeClip, setActiveClip] = useState<Clip | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const compactGrid = getThemePreferences().compactGrid
@@ -123,21 +122,6 @@ export function ClipsLibraryPage({ onMutateClips }: ClipsLibraryPageProps) {
     }
   }
 
-  const handleDownloadBatch = async () => {
-    if (selectedIds.size === 0) return
-    setZipLoading(true)
-    setErrorMsg(null)
-    try {
-      await api.downloadBatchZip(Array.from(selectedIds), 'horizontal')
-      void loadClips()
-      onMutateClips?.()
-    } catch (e) {
-      setErrorMsg((e as Error).message)
-    } finally {
-      setZipLoading(false)
-    }
-  }
-
   const handleBatchFavorite = async () => {
     for (const id of selectedIds) {
       await api.updateClip(id, { status: 'favorite' })
@@ -147,13 +131,20 @@ export function ClipsLibraryPage({ onMutateClips }: ClipsLibraryPageProps) {
     onMutateClips?.()
   }
 
-  const handleMergeFullVideo = async (mode: 'download' | 'save') => {
+  const handleExportSelected = async () => {
     if (selectedIds.size === 0) return
-    setMergeLoading(mode)
+    setExportLoading(true)
     setErrorMsg(null)
     try {
-      await api.mergeClipsToFullVideo(Array.from(selectedIds), mode)
-      if (mode === 'save') {
+      const ids = Array.from(selectedIds)
+      if (exportFormat === 'zip_16_9') {
+        await api.downloadBatchZip(ids, 'horizontal')
+      } else if (exportFormat === 'zip_9_16') {
+        await api.downloadBatchZip(ids, 'vertical')
+      } else if (exportFormat === 'mp4_single') {
+        await api.mergeClipsToFullVideo(ids, 'download')
+      } else if (exportFormat === 'mp4_save') {
+        await api.mergeClipsToFullVideo(ids, 'save')
         clearSelection()
       }
       void loadClips()
@@ -161,7 +152,7 @@ export function ClipsLibraryPage({ onMutateClips }: ClipsLibraryPageProps) {
     } catch (e) {
       setErrorMsg((e as Error).message)
     } finally {
-      setMergeLoading(null)
+      setExportLoading(false)
     }
   }
 
@@ -220,6 +211,18 @@ export function ClipsLibraryPage({ onMutateClips }: ClipsLibraryPageProps) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSelectMode((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium ${
+                selectMode
+                  ? 'bg-twitch-500/20 border-twitch-500 text-zinc-100'
+                  : 'bg-surface-850 hover:bg-surface-800 border-surface-700 text-zinc-300'
+              }`}
+            >
+              <CheckSquare className="w-3.5 h-3.5" />
+              {selectMode ? 'Режим выбора: ВКЛ' : 'Выбрать клипы'}
+            </button>
             <button
               type="button"
               onClick={selectedIds.size === clips.length && clips.length > 0 ? clearSelection : selectAllVisible}
@@ -328,40 +331,33 @@ export function ClipsLibraryPage({ onMutateClips }: ClipsLibraryPageProps) {
               <Star className="w-3.5 h-3.5" />
               В избранное
             </button>
-            <button
-              type="button"
-              disabled={mergeLoading !== null}
-              onClick={() => void handleMergeFullVideo('save')}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold"
+            <select
+              value={exportFormat}
+              onChange={(e) =>
+                setExportFormat(
+                  e.target.value as 'zip_16_9' | 'zip_9_16' | 'mp4_single' | 'mp4_save'
+                )
+              }
+              className="px-3 py-1.5 rounded-full bg-surface-900 border border-surface-700 text-xs text-zinc-100 focus:outline-none focus:border-twitch-500"
             >
-              {mergeLoading === 'save' ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Save className="w-3.5 h-3.5" />
-              )}
-              Сохранить полным видео
-            </button>
+              <option value="zip_16_9">Формат: Архив ZIP (16:9)</option>
+              <option value="zip_9_16">Формат: Архив ZIP (9:16)</option>
+              <option value="mp4_single">Формат: Одно видео MP4 (16:9)</option>
+              <option value="mp4_save">Формат: Склеить и сохранить в Нарезки</option>
+            </select>
+
             <button
               type="button"
-              disabled={mergeLoading !== null}
-              onClick={() => void handleMergeFullVideo('download')}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold"
-            >
-              {mergeLoading === 'download' ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Film className="w-3.5 h-3.5" />
-              )}
-              Скачать одним видео (.mp4)
-            </button>
-            <button
-              type="button"
-              disabled={zipLoading}
-              onClick={handleDownloadBatch}
+              disabled={exportLoading}
+              onClick={() => void handleExportSelected()}
               className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-twitch-600 hover:bg-twitch-500 disabled:opacity-50 text-white text-xs font-semibold"
             >
-              {zipLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-              Скачать архивом (ZIP)
+              {exportLoading ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Download className="w-3.5 h-3.5" />
+              )}
+              {exportFormat === 'mp4_save' ? 'Сохранить выбранные' : 'Скачать выбранные'}
             </button>
           </div>
         </div>
@@ -399,7 +395,13 @@ export function ClipsLibraryPage({ onMutateClips }: ClipsLibraryPageProps) {
               clip={clip}
               selected={selectedIds.has(clip.id)}
               onToggleSelect={toggleSelect}
-              onOpenPlayer={setActiveClip}
+              onOpenPlayer={(c) => {
+                if (selectMode) {
+                  toggleSelect(c.id)
+                } else {
+                  setActiveClip(c)
+                }
+              }}
               onToggleFavorite={handleToggleFavorite}
               onDownload={(c) => {
                 api.triggerSingleDownload(c.id, 'horizontal')
