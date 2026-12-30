@@ -1,0 +1,80 @@
+name: Build Windows Installer & Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Build Frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Install Backend & PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+          pip install pyinstaller
+
+      - name: Download FFmpeg Essentials
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile "ffmpeg.zip"
+          Expand-Archive -Path "ffmpeg.zip" -DestinationPath "ffmpeg_tmp" -Force
+          $binDir = Get-ChildItem -Path "ffmpeg_tmp" -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1 -ExpandProperty DirectoryName
+          New-Item -ItemType Directory -Path "bin_ffmpeg" -Force | Out-Null
+          Copy-Item "$binDir\ffmpeg.exe" "bin_ffmpeg\ffmpeg.exe"
+          Copy-Item "$binDir\ffprobe.exe" "bin_ffmpeg\ffprobe.exe"
+
+      - name: Bundle Standalone App with PyInstaller
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --onedir --noconsole --name ClipForge `
+            --icon="app_icon.ico" `
+            --add-data "frontend\dist;frontend\dist" `
+            --add-data "app_icon.ico;." `
+            --add-data ".env.example;." `
+            --add-binary "bin_ffmpeg\ffmpeg.exe;." `
+            --add-binary "bin_ffmpeg\ffprobe.exe;." `
+            --paths "backend" `
+            --collect-all "faster_whisper" `
+            --collect-all "ctranslate2" `
+            --collect-all "streamlink" `
+            --collect-all "yt_dlp" `
+            --distpath "dist_bundle" `
+            desktop_app.py
+
+      - name: Build Inno Setup Installer
+        uses: Minionguyjpro/Inno-Setup-Action@v1.2.2
+        with:
+          path: installer/ClipForge.iss
+
+      - name: Upload Release Asset
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist_installer/ClipForge-Setup-*.exe
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
